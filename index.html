@@ -1,0 +1,1120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>YouTube to 3D Playable Map</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #2b3238;
+      color: #eef6f0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      user-select: none;
+    }
+    #canvas-wrap {
+      position: fixed;
+      inset: 0;
+      cursor: grab;
+    }
+    #canvas-wrap.dragging { cursor: grabbing; }
+    body.locked #canvas-wrap { cursor: none; }
+
+    #crosshair {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      width: 14px;
+      height: 14px;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    #crosshair::before, #crosshair::after {
+      content: "";
+      position: absolute;
+      background: rgba(255, 255, 255, 0.85);
+      box-shadow: 0 0 4px rgba(0, 0, 0, 0.8);
+    }
+    #crosshair::before { top: 6px; left: 0; right: 0; height: 2px; }
+    #crosshair::after { left: 6px; top: 0; bottom: 0; width: 2px; }
+    body.locked #crosshair { opacity: 1; }
+
+    #loading-banner {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      z-index: 30;
+      background: rgba(16, 22, 24, 0.92);
+      border: 1px solid rgba(132, 204, 152, 0.35);
+      border-radius: 14px;
+      padding: 18px 26px;
+      font-size: 14px;
+      color: #c8f0d5;
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.5);
+      transition: opacity 0.3s;
+    }
+    #loading-banner.hidden { opacity: 0; pointer-events: none; }
+
+    #hud {
+      position: fixed;
+      top: 14px;
+      left: 14px;
+      z-index: 15;
+      background: rgba(14, 19, 21, 0.82);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 12px;
+      padding: 12px 14px;
+      width: 278px;
+      backdrop-filter: blur(8px);
+      font-size: 12px;
+    }
+    #hud h2 {
+      font-size: 13px;
+      font-weight: 700;
+      color: #e4f7ea;
+      margin-bottom: 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    #scene-select {
+      width: 100%;
+      margin-bottom: 9px;
+      padding: 6px 8px;
+      border-radius: 7px;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      background: rgba(255, 255, 255, 0.1);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      outline: none;
+    }
+    #scene-select option {
+      background: #141b1e;
+      color: #fff;
+    }
+    .badge {
+      font-size: 10.5px;
+      padding: 2px 8px;
+      border-radius: 99px;
+      background: rgba(54, 179, 104, 0.25);
+      color: #8be2aa;
+      border: 1px solid rgba(54, 179, 104, 0.45);
+    }
+    .ctrl-group { margin-bottom: 8px; }
+    .ctrl-label {
+      display: flex;
+      justify-content: space-between;
+      color: #b7ccc0;
+      margin-bottom: 2px;
+      font-size: 11.5px;
+    }
+    input[type="range"] {
+      width: 100%;
+      accent-color: #3ec978;
+      cursor: pointer;
+    }
+    .btn-row {
+      display: flex;
+      gap: 5px;
+      margin-bottom: 7px;
+    }
+    .btn-sm {
+      flex: 1;
+      padding: 6px 6px;
+      border-radius: 7px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.08);
+      color: #e2f0e7;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.12s, border-color 0.12s;
+      white-space: nowrap;
+    }
+    .btn-sm:hover { background: rgba(255, 255, 255, 0.16); }
+    .btn-sm:disabled { opacity: 0.35; cursor: not-allowed; }
+    .btn-sm.active {
+      background: rgba(46, 158, 91, 0.42);
+      border-color: #52db89;
+      color: #fff;
+    }
+    .btn-primary {
+      background: linear-gradient(135deg, #2e9e5b, #1d7a46);
+      border-color: #4bd884;
+      color: #fff;
+    }
+    #telemetry {
+      margin-top: 8px;
+      padding-top: 7px;
+      border-top: 1px solid rgba(255, 255, 255, 0.12);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 10.5px;
+      color: #9ab3a4;
+      line-height: 1.5;
+    }
+
+    #minimap-wrap {
+      position: fixed;
+      bottom: 48px;
+      right: 14px;
+      z-index: 15;
+      width: 184px;
+      background: rgba(14, 19, 21, 0.84);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 12px;
+      padding: 7px;
+      backdrop-filter: blur(8px);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+    }
+    #minimap-header {
+      display: flex;
+      justify-content: space-between;
+      font-size: 10.5px;
+      color: #b7ccc0;
+      margin-bottom: 5px;
+      padding: 0 2px;
+    }
+    #minimap {
+      width: 168px;
+      height: 168px;
+      border-radius: 8px;
+      display: block;
+      cursor: crosshair;
+      background: #121c16;
+    }
+
+    #hint-bar {
+      position: fixed;
+      bottom: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 15;
+      background: rgba(14, 19, 21, 0.82);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 99px;
+      padding: 6px 16px;
+      font-size: 11px;
+      color: #d6e8dc;
+      backdrop-filter: blur(6px);
+      pointer-events: none;
+      white-space: nowrap;
+    }
+    kbd {
+      display: inline-block;
+      padding: 1px 5px;
+      font-size: 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      background: rgba(255, 255, 255, 0.12);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      border-radius: 4px;
+      color: #fff;
+    }
+  </style>
+</head>
+<body>
+  <div id="canvas-wrap"></div>
+  <div id="crosshair"></div>
+  <div id="loading-banner">Loading 3D map...</div>
+
+  <div id="hud">
+    <h2>
+      <span>Playable 3D Map</span>
+      <span id="mode-badge" class="badge">WALK</span>
+    </h2>
+
+    <select id="scene-select" title="Switch 3D Map">
+      <option value="kyoto">Kyoto Morning Walk (Japan)</option>
+      <option value="forest">Yakushima Forest Trail (Japan)</option>
+    </select>
+
+    <div class="btn-row">
+      <button id="btn-lock" class="btn-sm btn-primary">FPS Lock</button>
+      <button id="btn-tour" class="btn-sm">Auto-Walk (T)</button>
+      <button id="btn-audio" class="btn-sm">Audio Off</button>
+    </div>
+
+    <div class="btn-row">
+      <button id="btn-view-splat" class="btn-sm" disabled>3D Splat</button>
+      <button id="btn-view-cloud" class="btn-sm active">Points</button>
+      <button id="btn-view-mesh" class="btn-sm">Mesh</button>
+      <button id="btn-view-both" class="btn-sm">Hybrid</button>
+    </div>
+
+    <div class="btn-row">
+      <button id="btn-walk" class="btn-sm active">Walk (G)</button>
+      <button id="btn-edl" class="btn-sm active">EDL Depth</button>
+      <button id="btn-path" class="btn-sm">Path (P)</button>
+      <button id="btn-reset" class="btn-sm">Reset</button>
+    </div>
+
+    <div class="ctrl-group">
+      <div class="ctrl-label"><span>Jump Along Route</span><span id="val-trail">20%</span></div>
+      <input id="sl-trail" type="range" min="0.02" max="0.98" step="0.005" value="0.20" />
+    </div>
+
+    <div class="ctrl-group">
+      <div class="ctrl-label"><span>Move Speed</span><span id="val-speed">3.5 m/s</span></div>
+      <input id="sl-speed" type="range" min="0.5" max="14" step="0.25" value="3.5" />
+    </div>
+
+    <div class="ctrl-group">
+      <div class="ctrl-label"><span>EDL Depth Shading</span><span id="val-edl">1.35</span></div>
+      <input id="sl-edl" type="range" min="0" max="3.5" step="0.05" value="1.35" />
+    </div>
+
+    <div class="ctrl-group">
+      <div class="ctrl-label"><span>Point Size</span><span id="val-ptsize">0.12</span></div>
+      <input id="sl-ptsize" type="range" min="0.03" max="0.28" step="0.005" value="0.12" />
+    </div>
+
+    <div class="ctrl-group">
+      <div class="ctrl-label"><span>Brightness</span><span id="val-bright">1.15</span></div>
+      <input id="sl-bright" type="range" min="0.7" max="2.6" step="0.05" value="1.15" />
+    </div>
+
+    <div class="ctrl-group" style="margin-bottom:0">
+      <div class="ctrl-label"><span>Atmosphere Mist</span><span id="val-fog">0.012</span></div>
+      <input id="sl-fog" type="range" min="0" max="0.08" step="0.002" value="0.012" />
+    </div>
+
+    <div id="telemetry">
+      Pos: 0.0, 1.6, 0.0<br />
+      FPS: -- | Pts: -- | Mesh: --
+    </div>
+  </div>
+
+  <div id="minimap-wrap">
+    <div id="minimap-header">
+      <span>Route Map</span>
+      <span style="color:#69e69b">Click to Teleport</span>
+    </div>
+    <canvas id="minimap" width="168" height="168"></canvas>
+  </div>
+
+  <div id="hint-bar">
+    <b>Drag mouse</b> to look (or <b>FPS Lock</b>) · <kbd>W A S D</kbd> Move · <kbd>Space</kbd>/<kbd>Shift</kbd> Jump/Sprint · <kbd>G</kbd> Walk/Fly · <kbd>M</kbd> View · <kbd>T</kbd> Auto-Walk · <kbd>B</kbd> Audio
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/",
+        "@sparkjsdev/spark": "https://sparkjs.dev/releases/spark/2.4.0/spark.module.js"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from "three";
+    import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+    import { PLYLoader } from "three/addons/loaders/PLYLoader.js";
+
+    const SCENES = {
+      kyoto: {
+        name: "Kyoto Morning Walk (Japan)",
+        splat: "./scenes/kyoto/output/scene.splat",
+        ply: "./scenes/kyoto/output/scene_web.ply",
+        glb: "./scenes/kyoto/mesh/playable_map.glb",
+        poses: "./scenes/kyoto/output/camera_poses.json",
+        minimap: "./scenes/kyoto/output/minimap.png",
+        minimapMeta: "./scenes/kyoto/output/minimap_meta.json",
+        audio: "./scenes/kyoto/input/ambient.mp3",
+        bgHex: 0x9aa2aa,
+        fogDensity: 0.006,
+        startFrac: 0.22,
+        minTrailFrac: 0.02,
+        trailSliceStart: 0,
+        speed: 4.5,
+      },
+      forest: {
+        name: "Yakushima Forest Trail (Japan)",
+        splat: "./scenes/forest/output/scene.splat",
+        ply: "./scenes/forest/output/scene_web.ply",
+        glb: "./scenes/forest/mesh/playable_map.glb",
+        poses: "./scenes/forest/output/camera_poses.json",
+        minimap: "./scenes/forest/output/minimap.png",
+        minimapMeta: "./scenes/forest/output/minimap_meta.json",
+        audio: "./scenes/forest/input/ambient.mp3",
+        bgHex: 0x5b6e63,
+        fogDensity: 0.022,
+        startFrac: 0.25,
+        minTrailFrac: 0.18,
+        trailSliceStart: 45,
+        speed: 3.0,
+      },
+    };
+
+    const wrap = document.getElementById("canvas-wrap");
+    const loadingBanner = document.getElementById("loading-banner");
+    const sceneSelect = document.getElementById("scene-select");
+    const modeBadge = document.getElementById("mode-badge");
+    const telemetry = document.getElementById("telemetry");
+
+    const slTrail = document.getElementById("sl-trail");
+    const valTrail = document.getElementById("val-trail");
+    const slSpeed = document.getElementById("sl-speed");
+    const valSpeed = document.getElementById("val-speed");
+    const slEdl = document.getElementById("sl-edl");
+    const valEdl = document.getElementById("val-edl");
+    const slPtsize = document.getElementById("sl-ptsize");
+    const valPtsize = document.getElementById("val-ptsize");
+    const slBright = document.getElementById("sl-bright");
+    const valBright = document.getElementById("val-bright");
+    const slFog = document.getElementById("sl-fog");
+    const valFog = document.getElementById("val-fog");
+
+    const btnLock = document.getElementById("btn-lock");
+    const btnSplat = document.getElementById("btn-view-splat");
+    const btnCloud = document.getElementById("btn-view-cloud");
+    const btnMesh = document.getElementById("btn-view-mesh");
+    const btnBoth = document.getElementById("btn-view-both");
+    const btnWalk = document.getElementById("btn-walk");
+    const btnEdl = document.getElementById("btn-edl");
+    const btnTour = document.getElementById("btn-tour");
+    const btnAudio = document.getElementById("btn-audio");
+    const btnPath = document.getElementById("btn-path");
+    const btnReset = document.getElementById("btn-reset");
+
+    const minimapCanvas = document.getElementById("minimap");
+    const minimapCtx = minimapCanvas.getContext("2d");
+
+    // Pick scene from URL (?scene=kyoto or ?scene=forest), auto-falling back if kyoto isn't built yet
+    async function resolveActiveScene() {
+      const params = new URLSearchParams(window.location.search);
+      let id = params.get("scene");
+      if (!id || !SCENES[id]) {
+        try {
+          const check = await fetch(SCENES.kyoto.splat, { method: "HEAD", cache: "no-store" });
+          id = check.ok ? "kyoto" : "forest";
+        } catch {
+          id = "forest";
+        }
+      }
+      sceneSelect.value = id;
+      document.title = `${SCENES[id].name} — 3D Playable Map`;
+      return SCENES[id];
+    }
+
+    sceneSelect.addEventListener("change", () => {
+      const url = new URL(window.location.href);
+      url.searchParams.set("scene", sceneSelect.value);
+      window.location.href = url.toString();
+    });
+
+    const CFG = await resolveActiveScene();
+
+    slTrail.min = String(CFG.minTrailFrac);
+    slTrail.value = String(CFG.startFrac);
+    valTrail.textContent = `${Math.round(CFG.startFrac * 100)}%`;
+    slSpeed.value = String(CFG.speed);
+    valSpeed.textContent = `${CFG.speed.toFixed(1)} m/s`;
+    slFog.value = String(CFG.fogDensity);
+    valFog.textContent = CFG.fogDensity.toFixed(3);
+
+    const ambientAudio = new Audio(CFG.audio);
+    ambientAudio.loop = true;
+    ambientAudio.volume = 0.55;
+    let audioEnabled = false;
+
+    function toggleAudio(forceState = null) {
+      audioEnabled = forceState !== null ? forceState : !audioEnabled;
+      if (audioEnabled) {
+        ambientAudio.play().catch(() => { audioEnabled = false; updateAudioBtn(); });
+      } else {
+        ambientAudio.pause();
+      }
+      updateAudioBtn();
+    }
+    function updateAudioBtn() {
+      btnAudio.textContent = audioEnabled ? "Audio On" : "Audio Off";
+      btnAudio.classList.toggle("active", audioEnabled);
+    }
+
+    function makeCircleTexture() {
+      const size = 64;
+      const canvas = document.createElement("canvas");
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext("2d");
+      const r = size / 2;
+      const grad = ctx.createRadialGradient(r, r, r * 0.25, r, r, r);
+      grad.addColorStop(0, "rgba(255,255,255,1)");
+      grad.addColorStop(0.78, "rgba(255,255,255,0.95)");
+      grad.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, size, size);
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.needsUpdate = true;
+      return tex;
+    }
+
+    const scene = new THREE.Scene();
+    const fogColor = new THREE.Color(CFG.bgHex);
+    scene.background = fogColor;
+    scene.fog = new THREE.FogExp2(fogColor.getHex(), CFG.fogDensity);
+
+    const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.08, 260);
+    camera.rotation.order = "YXZ";
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    const dpr = Math.min(window.devicePixelRatio, 2);
+    renderer.setPixelRatio(dpr);
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = parseFloat(slBright.value);
+    wrap.appendChild(renderer.domElement);
+
+    scene.add(new THREE.AmbientLight(0xd9ebd9, 0.95));
+    scene.add(new THREE.HemisphereLight(0xf2f7fa, 0x4d473d, 1.35));
+    const sunLight = new THREE.DirectionalLight(0xfffbe8, 1.0);
+    sunLight.position.set(12, 30, 10);
+    scene.add(sunLight);
+
+    // Eye-Dome Lighting (EDL) Screen-Space Depth Shading Pass
+    let edlEnabled = true;
+    const rtWidth = Math.max(1, Math.floor(window.innerWidth * dpr));
+    const rtHeight = Math.max(1, Math.floor(window.innerHeight * dpr));
+
+    const renderTarget = new THREE.WebGLRenderTarget(rtWidth, rtHeight, {
+      type: THREE.HalfFloatType,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+    });
+    renderTarget.depthTexture = new THREE.DepthTexture(rtWidth, rtHeight);
+    renderTarget.depthTexture.type = THREE.FloatType;
+
+    const edlScene = new THREE.Scene();
+    const edlCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    const edlMaterial = new THREE.ShaderMaterial({
+      uniforms: {
+        tDiffuse: { value: renderTarget.texture },
+        tDepth: { value: renderTarget.depthTexture },
+        uResolution: { value: new THREE.Vector2(rtWidth, rtHeight) },
+        uNear: { value: camera.near },
+        uFar: { value: camera.far },
+        uStrength: { value: parseFloat(slEdl.value) },
+        uRadius: { value: 1.8 * dpr },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = vec4(position.xy, 0.0, 1.0);
+        }
+      `,
+      fragmentShader: `
+        #include <common>
+        uniform sampler2D tDiffuse;
+        uniform sampler2D tDepth;
+        uniform vec2 uResolution;
+        uniform float uNear;
+        uniform float uFar;
+        uniform float uStrength;
+        uniform float uRadius;
+        varying vec2 vUv;
+
+        float linearizeDepth(float d) {
+          float z = d * 2.0 - 1.0;
+          return (2.0 * uNear * uFar) / (uFar + uNear - z * (uFar - uNear));
+        }
+
+        void main() {
+          vec4 col = texture2D(tDiffuse, vUv);
+          float d0 = texture2D(tDepth, vUv).r;
+          if (d0 >= 0.9999 || uStrength <= 0.001) {
+            gl_FragColor = col;
+            #include <tonemapping_fragment>
+            #include <colorspace_fragment>
+            return;
+          }
+          float z0 = log2(max(linearizeDepth(d0), 0.01));
+          vec2 texel = uRadius / uResolution;
+          float sum = 0.0;
+          const vec2 offsets[8] = vec2[8](
+            vec2( 1.0,  0.0), vec2(-1.0,  0.0),
+            vec2( 0.0,  1.0), vec2( 0.0, -1.0),
+            vec2( 0.707,  0.707), vec2(-0.707,  0.707),
+            vec2( 0.707, -0.707), vec2(-0.707, -0.707)
+          );
+          for (int i = 0; i < 8; i++) {
+            float dn = texture2D(tDepth, vUv + offsets[i] * texel).r;
+            if (dn < 0.9999) {
+              float zn = log2(max(linearizeDepth(dn), 0.01));
+              sum += max(0.0, z0 - zn);
+            }
+          }
+          float shade = exp(-(sum / 8.0) * 140.0 * uStrength);
+          shade = mix(0.28, 1.08, shade);
+          gl_FragColor = vec4(col.rgb * shade, col.a);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `,
+      depthTest: false,
+      depthWrite: false,
+    });
+    edlScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), edlMaterial));
+
+    // Unified yaw / pitch look controller
+    let yaw = 0, pitch = 0;
+    let isLocked = false, isDragging = false;
+    let lastX = 0, lastY = 0;
+
+    function syncCameraRotation() {
+      pitch = Math.max(-Math.PI * 0.47, Math.min(Math.PI * 0.47, pitch));
+      camera.rotation.set(pitch, yaw, 0, "YXZ");
+    }
+
+    function lookAlongDirection(dx, dy, dz) {
+      const len = Math.hypot(dx, dy, dz) || 1;
+      const fx = dx / len, fy = dy / len, fz = dz / len;
+      yaw = Math.atan2(-fx, -fz);
+      pitch = Math.asin(Math.max(-0.98, Math.min(0.98, fy)));
+      syncCameraRotation();
+    }
+
+    document.addEventListener("pointerlockchange", () => {
+      isLocked = document.pointerLockElement === renderer.domElement;
+      document.body.classList.toggle("locked", isLocked);
+    });
+
+    renderer.domElement.addEventListener("mousedown", (e) => {
+      if (isLocked) return;
+      if (e.button === 0) {
+        isDragging = true;
+        lastX = e.clientX;
+        lastY = e.clientY;
+        wrap.classList.add("dragging");
+      }
+    });
+    window.addEventListener("mouseup", () => {
+      isDragging = false;
+      wrap.classList.remove("dragging");
+    });
+    window.addEventListener("mousemove", (e) => {
+      if (isLocked) {
+        yaw -= e.movementX * 0.0022;
+        pitch -= e.movementY * 0.0022;
+        syncCameraRotation();
+      } else if (isDragging) {
+        const dx = e.clientX - lastX;
+        const dy = e.clientY - lastY;
+        lastX = e.clientX;
+        lastY = e.clientY;
+        yaw -= dx * 0.004;
+        pitch -= dy * 0.004;
+        syncCameraRotation();
+      }
+    });
+
+    let splatObj = null;
+    let sparkRenderer = null;
+    let pointCloudObj = null;
+    let pointCloudMat = null;
+    let meshObj = null;
+    let meshColliders = [];
+    let trailLine = null;
+    let cameraPoses = null;
+    let minimapImg = null;
+    let minimapMeta = null;
+
+    let viewMode = "cloud";
+    let walkMode = true;
+    let tourMode = false;
+    let tourFrac = CFG.startFrac;
+    let velY = 0;
+    let onGround = true;
+    let bobPhase = 0;
+
+    let meshTriCount = 0;
+    let pointCount = 0;
+
+    function teleportToTrailFraction(frac) {
+      if (!cameraPoses || !cameraPoses.positions || cameraPoses.positions.length < 2) return;
+      const poses = cameraPoses.positions;
+      const fwds = cameraPoses.forwards;
+      const t = Math.max(0, Math.min(1, frac)) * (poses.length - 1);
+      const i0 = Math.floor(t);
+      const i1 = Math.min(i0 + 1, poses.length - 1);
+      const a = t - i0;
+      camera.position.set(
+        THREE.MathUtils.lerp(poses[i0][0], poses[i1][0], a),
+        THREE.MathUtils.lerp(poses[i0][1], poses[i1][1], a),
+        THREE.MathUtils.lerp(poses[i0][2], poses[i1][2], a)
+      );
+      lookAlongDirection(
+        THREE.MathUtils.lerp(fwds[i0][0], fwds[i1][0], a),
+        THREE.MathUtils.lerp(fwds[i0][1], fwds[i1][1], a),
+        THREE.MathUtils.lerp(fwds[i0][2], fwds[i1][2], a)
+      );
+      velY = 0;
+    }
+
+    function nearestTrailPoint(x, z) {
+      if (!cameraPoses || !cameraPoses.positions) return { y: 1.6, idx: 0 };
+      const poses = cameraPoses.positions;
+      let bestD2 = Infinity, bestY = 1.6, bestIdx = 0;
+      for (let i = 0; i < poses.length; i += 2) {
+        const dx = poses[i][0] - x, dz = poses[i][2] - z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < bestD2) { bestD2 = d2; bestY = poses[i][1]; bestIdx = i; }
+      }
+      return { y: bestY, idx: bestIdx };
+    }
+
+    function updateBadge() {
+      modeBadge.textContent = tourMode ? "TOUR" : (walkMode ? "WALK" : "FLY");
+    }
+
+    function setViewMode(mode) {
+      if (mode === "splat" && !splatObj) return;
+      viewMode = mode;
+      if (splatObj) splatObj.visible = (mode === "splat");
+      if (sparkRenderer) sparkRenderer.visible = (mode === "splat");
+      if (pointCloudObj) pointCloudObj.visible = (mode === "cloud" || mode === "both");
+      if (meshObj) meshObj.visible = (mode === "mesh" || mode === "both");
+      btnSplat.classList.toggle("active", mode === "splat");
+      btnCloud.classList.toggle("active", mode === "cloud");
+      btnMesh.classList.toggle("active", mode === "mesh");
+      btnBoth.classList.toggle("active", mode === "both");
+      if (mode === "splat") {
+        slBright.value = "1.12";
+        valBright.textContent = "1.12";
+        renderer.toneMappingExposure = 1.12;
+      } else if (parseFloat(slBright.value) < 1.3) {
+        slBright.value = "1.50";
+        valBright.textContent = "1.50";
+        renderer.toneMappingExposure = 1.50;
+      }
+    }
+
+    function setWalkMode(enabled) {
+      walkMode = enabled;
+      velY = 0;
+      btnWalk.classList.toggle("active", walkMode);
+      updateBadge();
+    }
+
+    function setTourMode(enabled) {
+      tourMode = enabled;
+      btnTour.classList.toggle("active", tourMode);
+      updateBadge();
+    }
+
+    minimapCanvas.addEventListener("click", (e) => {
+      if (!minimapMeta) return;
+      const rect = minimapCanvas.getBoundingClientRect();
+      const nx = (e.clientX - rect.left) / rect.width;
+      const ny = (e.clientY - rect.top) / rect.height;
+      const wx = minimapMeta.x_min + nx * (minimapMeta.x_max - minimapMeta.x_min);
+      const wz = minimapMeta.z_min + ny * (minimapMeta.z_max - minimapMeta.z_min);
+      const near = nearestTrailPoint(wx, wz);
+      setTourMode(false);
+      camera.position.set(wx, near.y, wz);
+      velY = 0;
+    });
+
+    function drawMinimap() {
+      const w = minimapCanvas.width, h = minimapCanvas.height;
+      minimapCtx.clearRect(0, 0, w, h);
+      if (minimapImg) {
+        minimapCtx.drawImage(minimapImg, 0, 0, w, h);
+      } else {
+        minimapCtx.fillStyle = "#121c16";
+        minimapCtx.fillRect(0, 0, w, h);
+      }
+      if (!minimapMeta) return;
+
+      const toPx = (wx, wz) => [
+        ((wx - minimapMeta.x_min) / (minimapMeta.x_max - minimapMeta.x_min)) * w,
+        ((wz - minimapMeta.z_min) / (minimapMeta.z_max - minimapMeta.z_min)) * h,
+      ];
+
+      if (cameraPoses && cameraPoses.positions) {
+        minimapCtx.beginPath();
+        const poses = cameraPoses.positions;
+        const startI = CFG.trailSliceStart || 0;
+        for (let i = startI; i < poses.length; i += 2) {
+          const [px, py] = toPx(poses[i][0], poses[i][2]);
+          if (i === startI) minimapCtx.moveTo(px, py);
+          else minimapCtx.lineTo(px, py);
+        }
+        minimapCtx.strokeStyle = "rgba(110, 245, 165, 0.8)";
+        minimapCtx.lineWidth = 2;
+        minimapCtx.stroke();
+      }
+
+      const [px, py] = toPx(camera.position.x, camera.position.z);
+      const dir = new THREE.Vector3();
+      camera.getWorldDirection(dir);
+      const ang = Math.atan2(dir.z, dir.x);
+
+      minimapCtx.save();
+      minimapCtx.translate(px, py);
+      minimapCtx.beginPath();
+      minimapCtx.moveTo(0, 0);
+      minimapCtx.arc(0, 0, 22, ang - 0.55, ang + 0.55);
+      minimapCtx.closePath();
+      minimapCtx.fillStyle = "rgba(120, 255, 175, 0.3)";
+      minimapCtx.fill();
+
+      minimapCtx.beginPath();
+      minimapCtx.arc(0, 0, 4.5, 0, Math.PI * 2);
+      minimapCtx.fillStyle = "#ffffff";
+      minimapCtx.fill();
+      minimapCtx.strokeStyle = "#145931";
+      minimapCtx.lineWidth = 1.8;
+      minimapCtx.stroke();
+      minimapCtx.restore();
+    }
+
+    async function tryLoadGaussianSplat() {
+      try {
+        const head = await fetch(CFG.splat, { method: "HEAD", cache: "no-store" });
+        if (head.ok) {
+          loadingBanner.textContent = `Loading ${CFG.name} 3D Gaussian Splat...`;
+          const { SparkRenderer, SplatMesh } = await import("@sparkjsdev/spark");
+          sparkRenderer = new SparkRenderer({ renderer });
+          scene.add(sparkRenderer);
+          splatObj = new SplatMesh({ url: CFG.splat });
+          scene.add(splatObj);
+          if (splatObj.initialized) await splatObj.initialized;
+          btnSplat.disabled = false;
+          return true;
+        }
+      } catch (e) {
+        console.warn("Splat load skipped:", e);
+      }
+      return false;
+    }
+
+    async function loadAll() {
+      const cacheBust = "?v=" + Date.now();
+      loadingBanner.textContent = `Loading ${CFG.name}...`;
+
+      try {
+        const [poseRes, metaRes] = await Promise.all([
+          fetch(CFG.poses + cacheBust),
+          fetch(CFG.minimapMeta + cacheBust),
+        ]);
+        if (poseRes.ok) {
+          cameraPoses = await poseRes.json();
+          teleportToTrailFraction(CFG.startFrac);
+
+          const pts = cameraPoses.positions
+            .slice(CFG.trailSliceStart || 0)
+            .map(p => new THREE.Vector3(p[0], p[1] - 1.15, p[2]));
+          const geo = new THREE.BufferGeometry().setFromPoints(pts);
+          const mat = new THREE.LineBasicMaterial({ color: 0x62f29b, transparent: true, opacity: 0.75 });
+          trailLine = new THREE.Line(geo, mat);
+          trailLine.visible = false;
+          scene.add(trailLine);
+        }
+        if (metaRes.ok) {
+          minimapMeta = await metaRes.json();
+          const img = new Image();
+          img.onload = () => { minimapImg = img; };
+          img.src = CFG.minimap + cacheBust;
+        }
+      } catch (e) {
+        console.warn("Metadata load error:", e);
+      }
+
+      const plyPromise = new Promise((resolve) => {
+        new PLYLoader().load(
+          CFG.ply + cacheBust,
+          (geometry) => {
+            pointCount = geometry.attributes.position.count;
+            pointCloudMat = new THREE.PointsMaterial({
+              size: parseFloat(slPtsize.value),
+              map: makeCircleTexture(),
+              alphaTest: 0.45,
+              vertexColors: Boolean(geometry.attributes.color),
+              sizeAttenuation: true,
+            });
+            pointCloudObj = new THREE.Points(geometry, pointCloudMat);
+            scene.add(pointCloudObj);
+            resolve(true);
+          },
+          undefined,
+          () => resolve(false)
+        );
+      });
+
+      const glbPromise = new Promise((resolve) => {
+        new GLTFLoader().load(
+          CFG.glb + cacheBust,
+          (gltf) => {
+            meshObj = gltf.scene;
+            meshObj.visible = false;
+            meshObj.traverse((child) => {
+              if (child.isMesh) {
+                child.material = new THREE.MeshStandardMaterial({
+                  vertexColors: Boolean(child.geometry.attributes.color),
+                  roughness: 0.94,
+                  metalness: 0.0,
+                  side: THREE.DoubleSide,
+                });
+                meshColliders.push(child);
+                const idx = child.geometry.index;
+                meshTriCount += idx ? idx.count / 3 : child.geometry.attributes.position.count / 3;
+              }
+            });
+            scene.add(meshObj);
+            resolve(true);
+          },
+          undefined,
+          () => resolve(false)
+        );
+      });
+
+      const splatLoaded = await tryLoadGaussianSplat();
+      await Promise.all([plyPromise, glbPromise]);
+
+      if (splatLoaded) setViewMode("splat");
+      else setViewMode(pointCloudObj ? "cloud" : "mesh");
+      loadingBanner.classList.add("hidden");
+    }
+
+    const keys = {};
+    window.addEventListener("keydown", (e) => {
+      keys[e.code] = true;
+      if (e.code === "KeyG") setWalkMode(!walkMode);
+      if (e.code === "KeyB") toggleAudio();
+      if (e.code === "KeyR") {
+        setTourMode(false);
+        slTrail.value = String(CFG.startFrac);
+        valTrail.textContent = `${Math.round(CFG.startFrac * 100)}%`;
+        teleportToTrailFraction(CFG.startFrac);
+      }
+      if (e.code === "KeyT") setTourMode(!tourMode);
+      if (e.code === "KeyP" && trailLine) {
+        trailLine.visible = !trailLine.visible;
+        btnPath.classList.toggle("active", trailLine.visible);
+      }
+      if (e.code === "KeyM") {
+        const order = splatObj ? ["splat", "cloud", "mesh", "both"] : ["cloud", "mesh", "both"];
+        setViewMode(order[(order.indexOf(viewMode) + 1) % order.length]);
+      }
+      if (["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown"].includes(e.code) && tourMode) {
+        setTourMode(false);
+      }
+    });
+    window.addEventListener("keyup", (e) => { keys[e.code] = false; });
+
+    btnLock.addEventListener("click", () => {
+      renderer.domElement.requestPointerLock();
+      if (!audioEnabled) toggleAudio(true);
+    });
+    btnSplat.addEventListener("click", () => setViewMode("splat"));
+    btnCloud.addEventListener("click", () => setViewMode("cloud"));
+    btnMesh.addEventListener("click", () => setViewMode("mesh"));
+    btnBoth.addEventListener("click", () => setViewMode("both"));
+    btnWalk.addEventListener("click", () => setWalkMode(!walkMode));
+    btnEdl.addEventListener("click", () => {
+      edlEnabled = !edlEnabled;
+      btnEdl.classList.toggle("active", edlEnabled);
+    });
+    btnTour.addEventListener("click", () => {
+      setTourMode(!tourMode);
+      if (tourMode && !audioEnabled) toggleAudio(true);
+    });
+    btnAudio.addEventListener("click", () => toggleAudio());
+    btnPath.addEventListener("click", () => {
+      if (trailLine) {
+        trailLine.visible = !trailLine.visible;
+        btnPath.classList.toggle("active", trailLine.visible);
+      }
+    });
+    btnReset.addEventListener("click", () => {
+      setTourMode(false);
+      slTrail.value = String(CFG.startFrac);
+      valTrail.textContent = `${Math.round(CFG.startFrac * 100)}%`;
+      teleportToTrailFraction(CFG.startFrac);
+    });
+
+    slTrail.addEventListener("input", () => {
+      setTourMode(false);
+      const f = parseFloat(slTrail.value);
+      valTrail.textContent = `${Math.round(f * 100)}%`;
+      teleportToTrailFraction(f);
+    });
+    slSpeed.addEventListener("input", () => {
+      valSpeed.textContent = `${parseFloat(slSpeed.value).toFixed(1)} m/s`;
+    });
+    slEdl.addEventListener("input", () => {
+      const v = parseFloat(slEdl.value);
+      valEdl.textContent = v.toFixed(2);
+      edlMaterial.uniforms.uStrength.value = v;
+    });
+    slPtsize.addEventListener("input", () => {
+      const s = parseFloat(slPtsize.value);
+      valPtsize.textContent = s.toFixed(2);
+      if (pointCloudMat) pointCloudMat.size = s;
+    });
+    slBright.addEventListener("input", () => {
+      const b = parseFloat(slBright.value);
+      valBright.textContent = b.toFixed(2);
+      renderer.toneMappingExposure = b;
+    });
+    slFog.addEventListener("input", () => {
+      const f = parseFloat(slFog.value);
+      valFog.textContent = f.toFixed(3);
+      scene.fog.density = f;
+    });
+
+    window.addEventListener("resize", () => {
+      const w = window.innerWidth, h = window.innerHeight;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+      const rw = Math.max(1, Math.floor(w * dpr));
+      const rh = Math.max(1, Math.floor(h * dpr));
+      renderTarget.setSize(rw, rh);
+      edlMaterial.uniforms.uResolution.value.set(rw, rh);
+    });
+
+    const raycaster = new THREE.Raycaster();
+    const downDir = new THREE.Vector3(0, -1, 0);
+    const forward = new THREE.Vector3();
+    const right = new THREE.Vector3();
+    const moveVec = new THREE.Vector3();
+    const eyeHeight = 1.55;
+
+    const clock = new THREE.Clock();
+    let fpsFrames = 0, fpsAccum = 0, fpsDisplay = 0;
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.08);
+      fpsFrames++;
+      fpsAccum += dt;
+      if (fpsAccum >= 0.5) {
+        fpsDisplay = Math.round(fpsFrames / fpsAccum);
+        fpsFrames = 0;
+        fpsAccum = 0;
+      }
+
+      let isMovingHoriz = false;
+
+      if (tourMode && cameraPoses && cameraPoses.positions.length > 2) {
+        tourFrac += dt / 34.0;
+        if (tourFrac > 0.98) tourFrac = Math.max(CFG.minTrailFrac, 0.04);
+        slTrail.value = tourFrac.toFixed(3);
+        valTrail.textContent = `${Math.round(tourFrac * 100)}%`;
+
+        const poses = cameraPoses.positions;
+        const fwds = cameraPoses.forwards;
+        const t = tourFrac * (poses.length - 1);
+        const i0 = Math.floor(t), i1 = Math.min(i0 + 1, poses.length - 1), a = t - i0;
+        camera.position.set(
+          THREE.MathUtils.lerp(poses[i0][0], poses[i1][0], a),
+          THREE.MathUtils.lerp(poses[i0][1], poses[i1][1], a),
+          THREE.MathUtils.lerp(poses[i0][2], poses[i1][2], a)
+        );
+        if (!isLocked && !isDragging) {
+          lookAlongDirection(
+            THREE.MathUtils.lerp(fwds[i0][0], fwds[i1][0], a),
+            THREE.MathUtils.lerp(fwds[i0][1], fwds[i1][1], a),
+            THREE.MathUtils.lerp(fwds[i0][2], fwds[i1][2], a)
+          );
+        }
+        isMovingHoriz = true;
+      } else {
+        let speed = parseFloat(slSpeed.value);
+        if (walkMode && (keys["ShiftLeft"] || keys["ShiftRight"])) speed *= 1.8;
+
+        camera.getWorldDirection(forward);
+        if (walkMode) {
+          forward.y = 0;
+          if (forward.lengthSq() > 1e-6) forward.normalize();
+        }
+        right.crossVectors(forward, camera.up).normalize();
+
+        moveVec.set(0, 0, 0);
+        if (keys["KeyW"] || keys["ArrowUp"]) moveVec.add(forward);
+        if (keys["KeyS"] || keys["ArrowDown"]) moveVec.sub(forward);
+        if (keys["KeyD"] || keys["ArrowRight"]) moveVec.add(right);
+        if (keys["KeyA"] || keys["ArrowLeft"]) moveVec.sub(right);
+
+        if (!walkMode) {
+          if (keys["Space"] || keys["KeyE"]) moveVec.y += 1;
+          if (keys["ShiftLeft"] || keys["ShiftRight"] || keys["KeyQ"]) moveVec.y -= 1;
+        }
+
+        if (moveVec.lengthSq() > 0) {
+          isMovingHoriz = true;
+          moveVec.normalize().multiplyScalar(speed * dt);
+          camera.position.add(moveVec);
+        }
+
+        if (walkMode) {
+          let targetY = nearestTrailPoint(camera.position.x, camera.position.z).y;
+          if (meshColliders.length > 0) {
+            const origin = camera.position.clone();
+            origin.y += 0.5;
+            raycaster.set(origin, downDir);
+            raycaster.far = 4.5;
+            const hits = raycaster.intersectObjects(meshColliders, false);
+            if (hits.length > 0) {
+              const hitY = hits[0].point.y + eyeHeight;
+              if (Math.abs(hitY - targetY) < 2.5) targetY = hitY;
+            }
+          }
+
+          if (keys["Space"] && onGround) {
+            velY = 5.2;
+            onGround = false;
+          }
+          if (!onGround || camera.position.y > targetY + 0.12) {
+            velY -= 15.0 * dt;
+            camera.position.y += velY * dt;
+            if (camera.position.y <= targetY) {
+              camera.position.y = targetY;
+              velY = 0;
+              onGround = true;
+            }
+          } else {
+            if (isMovingHoriz) bobPhase += dt * 9.5;
+            const bobOffset = isMovingHoriz ? Math.sin(bobPhase) * 0.03 : 0;
+            camera.position.y = THREE.MathUtils.lerp(camera.position.y, targetY + bobOffset, Math.min(1, dt * 12));
+            velY = 0;
+            onGround = true;
+          }
+        }
+      }
+
+      const useEdl = edlEnabled && viewMode !== "splat" && parseFloat(slEdl.value) > 0.01;
+      if (useEdl) {
+        renderer.setRenderTarget(renderTarget);
+        renderer.render(scene, camera);
+        renderer.setRenderTarget(null);
+        renderer.render(edlScene, edlCamera);
+      } else {
+        renderer.setRenderTarget(null);
+        renderer.render(scene, camera);
+      }
+
+      drawMinimap();
+
+      const p = camera.position;
+      telemetry.innerHTML =
+        `Pos: ${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}<br>` +
+        `FPS: ${fpsDisplay} | Pts: ${(pointCount / 1e6).toFixed(2)}M | Mesh: ${Math.round(meshTriCount / 1000)}k`;
+    }
+
+    loadAll();
+    animate();
+  </script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+# Raw downloaded YouTube clips (large & copyright source video)
+*.mp4
+*.m4a
+*.webm
+
+# Heavy un-decimated point clouds with normals used only for local Poisson meshing
+scenes/*/output/scene.ply
+
+# OS & Python artifacts
+.DS_Store
+__pycache__/
+*.pyc
+.venv/
